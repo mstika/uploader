@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Uploader YouTube</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#b91c1c">
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f6f6f7;color:#18181b}
+main{max-width:720px;margin:auto;padding:16px}h1{font-size:22px;margin:4px 0 12px}
+section{background:#fff;border-radius:12px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px #0002}
+button,.btn{display:inline-block;border:0;border-radius:10px;padding:12px 16px;background:#e4e4e7;font:inherit;cursor:pointer;margin:4px 4px 4px 0}
+button.pri{background:#b91c1c;color:#fff;font-weight:600}button:disabled{opacity:.45}
+input[type=text],input[type=date],input[type=time],input[type=number]{font:inherit;padding:8px;border:1px solid #ccc;border-radius:8px;max-width:100%}
+#cid{width:100%}input[type=file]{display:none}
+.item{display:flex;gap:10px;border-top:1px solid #eee;padding:10px 0}.item img{width:64px;height:96px;object-fit:cover;border-radius:6px;background:#ddd}
+.item div{flex:1;min-width:0;overflow-wrap:anywhere}small{color:#666}.err{color:#b91c1c}.ok{color:#15803d}
+progress{width:100%}
+</style>
+</head>
+<body>
+<main>
+<h1>Uploader YouTube</h1>
+<button id="install" class="pri" hidden>Install aplikasi</button>
+<section>
+<b>1. Hubungkan channel</b>
+<input type="text" id="cid" placeholder="Client ID Google (…apps.googleusercontent.com)">
+<button id="login">Hubungkan / ganti channel</button>
+<div id="channel"><small>Belum terhubung.</small></div>
+</section>
+<section>
+<b>2. Pilih konten</b><br>
+<label class="btn">Pilih folder<input type="file" id="dir" webkitdirectory multiple></label>
+<label class="btn">Pilih banyak file<input type="file" id="files" multiple></label>
+<p><small>Jadwal otomatis (dipakai bila file .txt tidak berisi baris "Tanggal:"), waktu WIB:</small></p>
+Mulai <input type="date" id="start"> jam <input type="time" id="time" value="19:00">
+tiap <input type="number" id="gap" value="1" min="1" style="width:70px"> hari
+<p><label><input type="checkbox" id="ai"> Tandai sebagai konten sintetis/AI yang realistis</label></p>
+</section>
+<section>
+<b>3. Periksa lalu upload</b>
+<div id="list"><small>Belum ada konten.</small></div>
+<button id="go" class="pri" disabled>Upload semua</button>
+<div id="status"></div>
+</section>
+</main>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="app.js"></script>
+</body>
+</html>
