@@ -4,6 +4,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} }
 };
 let token = null, expires = 0, channelId = null, items = [], picked = [], busy = false;
+let page = store.get('fbpage', null), pages = [];
+const FB = 'v25.0';
 $('cid').value = store.get('cid', '');
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -41,6 +43,48 @@ async function api(url, opt = {}) {
 }
 async function errText(body, status) {
   try { return `${status}: ${JSON.parse(body).error.message}` } catch { return 'Error ' + status }
+}
+
+async function fbJson(res) {
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error) throw new Error(j.error?.message || 'Error ' + res.status);
+  return j;
+}
+
+function showPage() {
+  $('fbinfo').innerHTML = page ? `Terhubung ke Page: <b class="ok">${esc(page.name)}</b>` : '<small>Belum terhubung.</small>';
+}
+
+async function loadPages() {
+  const t = $('fbtoken').value.trim();
+  if (!t) return say('Tempel access token Facebook dulu.', 'err');
+  try {
+    const j = await fbJson(await fetch(`https://graph.facebook.com/${FB}/me/accounts?fields=id,name,access_token&limit=100`, { headers: { Authorization: 'Bearer ' + t } }));
+    pages = j.data || [];
+    if (!pages.length) throw new Error('Tidak ada Page. Cek izin pages_show_list saat membuat token.');
+    $('fbpage').innerHTML = '<option value="">Pilih Page…</option>' + pages.map((p, i) => `<option value="${i}">${esc(p.name)}</option>`).join('');
+    $('fbpage').hidden = false; $('fbtoken').value = ''; say('');
+  } catch (e) { say('Facebook: ' + e.message, 'err') }
+}
+
+function choosePage() {
+  const p = pages[$('fbpage').value];
+  page = p ? { id: p.id, name: p.name, token: p.access_token } : null;
+  store.set('fbpage', page); showPage(); render();
+}
+
+async function uploadFb(it, i) {
+  const form = new FormData();
+  form.append('access_token', page.token);
+  form.append('title', it.title);
+  form.append('description', [it.title, it.desc].filter(Boolean).join('\n\n'));
+  form.append('published', 'false');
+  form.append('scheduled_publish_time', Math.floor(it.date / 1000));
+  if (it.thumb) form.append('thumb', await shrink(it.thumb), 'thumb.jpg');
+  form.append('source', it.video, it.video.name);
+  const video = await send('POST', `https://graph-video.facebook.com/${FB}/${page.id}/videos`, form,
+    p => $('p' + i).innerHTML = `Facebook <progress value="${p}"></progress>`);
+  markDone('fb', it, video.id);
 }
 
 // Caption: baris pertama = judul; baris "Tanggal: YYYY-MM-DD HH:MM" opsional; sisanya deskripsi.
@@ -100,34 +144,50 @@ async function build() {
   render();
 }
 
-const doneKey = it => `${channelId}|${it.video?.name}|${it.video?.size}`;
-const problemOf = it => it.problem || (it.date <= Date.now() ? 'Tanggal publish sudah lewat' : '');
+const NAMES = { yt: 'YouTube', fb: 'Facebook' };
+const targets = () => ['yt', 'fb'].filter(t => $(t === 'yt' ? 'useYt' : 'useFb').checked);
+const account = t => t === 'yt' ? channelId : page?.id;
+const doneKey = (t, it) => `${t === 'fb' ? 'fb:' : ''}${account(t)}|${it.video?.name}|${it.video?.size}`;
+const doneId = (t, it) => account(t) ? store.get('done', {})[doneKey(t, it)] : null;
+function markDone(t, it, id) { const done = store.get('done', {}); done[doneKey(t, it)] = id; store.set('done', done) }
+function problemOf(t, it) {
+  if (it.problem) return it.problem;
+  if (it.date <= Date.now()) return 'Tanggal publish sudah lewat';
+  if (t === 'fb' && (it.date - Date.now() < 11 * 6e4 || it.date - Date.now() > 30 * 864e5))
+    return 'Facebook: jadwal harus 11 menit sampai 30 hari dari sekarang';
+  return '';
+}
+const pending = (t, it) => account(t) && !doneId(t, it) && !problemOf(t, it);
+
 let urls = [];
 function render() {
   urls.forEach(URL.revokeObjectURL); urls = [];
-  const done = store.get('done', {});
   $('list').innerHTML = items.length ? items.map((it, i) => {
     const src = it.thumb ? URL.createObjectURL(it.thumb) : '';
     if (src) urls.push(src);
-    const id = done[doneKey(it)];
-    const note = id ? `<span class="ok">Sudah diupload (${esc(id)})</span>`
-      : problemOf(it) ? `<span class="err">${esc(problemOf(it))}</span>`
-      : it.thumb ? '<span class="ok">Siap</span>' : 'Siap (tanpa thumbnail)';
+    const notes = targets().map(t => {
+      const id = doneId(t, it), bad = problemOf(t, it);
+      return `${NAMES[t]}: ` + (id ? `<span class="ok">sudah diupload (${esc(id)})</span>`
+        : bad ? `<span class="err">${esc(bad)}</span>`
+        : !account(t) ? '<span class="err">belum terhubung</span>'
+        : `<span class="ok">siap</span>${it.thumb ? '' : ' (tanpa thumbnail)'}`);
+    }).join('<br>') || '<span class="err">Centang tujuan upload</span>';
     return `<div class="item"><img alt="" ${src ? `src="${src}"` : ''}><div><b>${esc(it.title || it.video?.name || it.cap.name)}</b><br>
       <small>${esc(it.video?.name || '-')}<br>${it.date ? esc(it.date.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })) + ' WIB' : ''}</small><br>
-      ${note}<div id="p${i}"></div></div></div>`;
+      ${notes}<div id="p${i}"></div></div></div>`;
   }).join('') : '<small>Belum ada konten.</small>';
-  $('go').disabled = busy || !channelId || !items.some(it => !problemOf(it) && !done[doneKey(it)]);
+  const t = targets();
+  $('go').disabled = busy || !t.length || !t.every(account) || !items.some(it => t.some(x => pending(x, it)));
 }
 
-function put(url, file, onProgress) {
+function send(method, url, body, onProgress) {
   return new Promise((ok, fail) => {
     const x = new XMLHttpRequest();
-    x.open('PUT', url);
+    x.open(method, url);
     x.upload.onprogress = e => e.lengthComputable && onProgress(e.loaded / e.total);
     x.onload = async () => x.status < 300 ? ok(JSON.parse(x.responseText)) : fail(new Error(await errText(x.responseText, x.status)));
-    x.onerror = () => fail(new Error('Koneksi terputus. Cek YouTube Studio sebelum mengulang.'));
-    x.send(file);
+    x.onerror = () => fail(new Error('Koneksi terputus. Cek hasilnya di YouTube Studio / Meta Business Suite sebelum mengulang.'));
+    x.send(body);
   });
 }
 
@@ -153,8 +213,8 @@ async function uploadOne(it, i) {
       status: { privacyStatus: 'private', publishAt: it.date.toISOString(), selfDeclaredMadeForKids: false, containsSyntheticMedia: $('ai').checked }
     })
   });
-  const video = await put(start.headers.get('Location'), it.video, p => bar(`<progress value="${p}"></progress>`));
-  const done = store.get('done', {}); done[doneKey(it)] = video.id; store.set('done', done);
+  const video = await send('PUT', start.headers.get('Location'), it.video, p => bar(`YouTube <progress value="${p}"></progress>`));
+  markDone('yt', it, video.id);
   if (it.thumb) {
     try {
       const t = await shrink(it.thumb);
@@ -166,24 +226,39 @@ async function uploadOne(it, i) {
 
 async function uploadAll() {
   busy = true; render();
-  const warnings = []; let n = 0;
+  const warnings = [], errors = [], stopped = new Set(); let n = 0;
   let lock; try { lock = await navigator.wakeLock?.request('screen') } catch {}
   try {
     for (const [i, it] of items.entries()) {
-      if (problemOf(it) || store.get('done', {})[doneKey(it)]) continue;
-      if (Date.now() > expires) throw new Error('Sesi Google habis. Tekan "Hubungkan" lagi, lalu "Upload semua".');
-      say(`Mengupload: ${it.title}. Biarkan aplikasi tetap terbuka.`);
-      const w = await uploadOne(it, i);
-      if (w) warnings.push(w);
-      n++;
+      for (const t of targets()) {
+        if (stopped.has(t) || !pending(t, it)) continue;
+        say(`Mengupload ke ${NAMES[t]}: ${it.title}. Biarkan aplikasi tetap terbuka.`);
+        try {
+          if (t === 'yt') {
+            if (Date.now() > expires) throw new Error('Sesi Google habis. Tekan "Hubungkan" lagi, lalu "Upload semua".');
+            const w = await uploadOne(it, i);
+            if (w) warnings.push(w);
+          } else await uploadFb(it, i);
+          n++;
+        } catch (e) { stopped.add(t); errors.push(`${NAMES[t]} berhenti di "${it.title}": ${e.message}`) }
+      }
     }
-    say([`Selesai: ${n} video terjadwal.`, ...warnings].join(' '), warnings.length ? 'err' : 'ok');
-  } catch (e) { say(`Berhenti setelah ${n} video. ${e.message}`, 'err') }
+    say([`Selesai: ${n} upload terjadwal.`, ...errors, ...warnings].join(' '), errors.length || warnings.length ? 'err' : 'ok');
+  } catch (e) { say(e.message, 'err') }
   finally { busy = false; lock?.release(); render() }
 }
 
 $('login').onclick = login;
 $('go').onclick = uploadAll;
+$('fbload').onclick = loadPages;
+$('fbpage').onchange = choosePage;
+function toggle() {
+  store.set('targets', [$('useYt').checked, $('useFb').checked]);
+  $('ytBox').hidden = !$('useYt').checked; $('fbBox').hidden = !$('useFb').checked; render();
+}
+[$('useYt').checked, $('useFb').checked] = store.get('targets', [true, false]);
+$('useYt').onchange = $('useFb').onchange = toggle;
+showPage(); toggle();
 for (const id of ['dir', 'files']) $(id).onchange = e => { picked = [...e.target.files]; e.target.value = ''; build() };
 for (const id of ['start', 'time', 'gap']) $(id).onchange = build;
 
